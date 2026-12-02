@@ -70,3 +70,10 @@ th { color: #52606d; font-weight: 600; }
 .detail-table { max-width: 720px; margin: 8px 0; }
 .instance-line { padding: 6px 0; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 .fault-row { margin-top: 12px; border-top: 1px dashed #e3e7ee; padding-top: 12px; }
+.batch-id-row { display: flex; gap: 6px; align-items: center; }
+.batch-id-row input { min-width: 180px; }
+.batch-id-row button { padding: 7px 10px; }
+.check-label { flex-direction: row !important; align-items: center; gap: 6px !important; }
+.check-label input { min-width: auto; }
+.batch-line { padding: 6px 0; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.warn-text { color: #7c4a03; width: 100%; }

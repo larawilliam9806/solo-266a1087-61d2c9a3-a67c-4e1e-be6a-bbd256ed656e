@@ -10,12 +10,15 @@
 
 import asyncio
 import os
+import re
 import socket
 import subprocess
 import sys
 import time
 import unittest
 from urllib.request import urlopen
+
+import httpx
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
@@ -104,9 +107,12 @@ class E2ETest(unittest.IsolatedAsyncioTestCase):
         self.client = httpx.AsyncClient(
             transport=self.transport, base_url="http://web"
         )
+        # 直连真实样例实例的客户端
+        self.http_client = httpx.AsyncClient(timeout=10.0)
 
     async def asyncTearDown(self):
         await self.client.aclose()
+        await self.http_client.aclose()
 
     async def _post(self, path, **body):
         r = await self.client.post(path, json=body)
@@ -266,6 +272,211 @@ class E2ETest(unittest.IsolatedAsyncioTestCase):
         # B 新增 2 个全达标；A 无新增 -> 全站比例仍由 B 决定
         self.assertEqual(v_recover["total_new"], 2)
         self.assertEqual(v_recover["status"], "go", v_recover["reason"])
+
+    async def _get_metric_count(self, port: int) -> int:
+        r = await self.http_client.get(f"http://127.0.0.1:{port}/metrics")
+        self.assertEqual(r.status_code, 200, r.text)
+        m = re.search(
+            r"http_request_duration_seconds_count\{[^}]*\}\s+(\d+)", r.text
+        )
+        self.assertIsNotNone(m, r.text)
+        return int(m.group(1))
+
+    async def _instance_post(self, port: int, path, **kwargs):
+        return await self.http_client.post(
+            f"http://127.0.0.1:{port}{path}", **kwargs
+        )
+
+    async def _instance_get(self, port: int, path, **kwargs):
+        return await self.http_client.get(
+            f"http://127.0.0.1:{port}{path}", **kwargs
+        )
+
+    async def test_batch_submit_uses_fewer_http_calls_than_requests(self):
+        # 批量发单：20 条请求只产生 1 次提交（批次秒回即完成，无需补查）
+        r = await self._post(
+            "/api/sample-request",
+            instance_id="instance-a",
+            count=20,
+            latency_ms=5,
+        )
+        self.assertEqual(len(r["batches"]), 1)
+        b = r["batches"][0]
+        self.assertEqual(b["status"], "completed")
+        self.assertEqual(b["completed"], 20)
+        self.assertEqual(b["failed"], 0)
+        self.assertEqual(len(b["durations_seconds"]), 20)
+        self.assertLess(
+            r["total_http_calls"],
+            20,
+            f"20 条请求实际调用 {r['total_http_calls']} 次，应少于 20",
+        )
+        # 仅「1 次提交 + 至多 1 次长轮询补查」，与条数无关
+        self.assertLessEqual(b["http_calls"], 2)
+        # 旧字段保留
+        self.assertEqual(r["results"][0]["instance_id"], "instance-a")
+        self.assertEqual(r["results"][0]["ok"], 20)
+        self.assertEqual(r["results"][0]["failed"], 0)
+        # 每条实际耗时都已记入 /metrics
+        self.assertGreaterEqual(await self._get_metric_count(self.port_a), 20)
+
+    async def test_batch_progress_visible_mid_run(self):
+        # 长延迟批次：执行中途补查能看到部分完成，/metrics 同步可见已完成样本
+        bid = "midrun-batch-001"
+        resp = await self._instance_post(
+            self.port_b,
+            "/work/batch",
+            json={"batch_id": bid, "count": 6, "latency_ms": 120},
+        )
+        self.assertEqual(resp.status_code, 200, resp.text)
+        await asyncio.sleep(0.30)
+        mid = (
+            await self._instance_get(self.port_b, f"/work/batch/{bid}")
+        ).json()
+        self.assertEqual(mid["status"], "running")
+        self.assertGreaterEqual(mid["completed"], 1)
+        self.assertLess(mid["completed"], 6)
+        # 中途抓取 /metrics 能看到已完成的样本数
+        count_now = await self._get_metric_count(self.port_b)
+        self.assertGreaterEqual(count_now, mid["completed"])
+        # 长轮询补查能等到完成
+        done = (
+            await self._instance_get(
+                self.port_b, f"/work/batch/{bid}", params={"wait": 5}
+            )
+        ).json()
+        self.assertEqual(done["status"], "completed")
+        self.assertEqual(done["completed"], 6)
+        self.assertEqual(len(done["durations_seconds"]), 6)
+
+    async def test_batch_resubmit_is_idempotent(self):
+        # 同一实例重启前，重复提交同一批次只执行一遍
+        bid = "idempotent-batch-001"
+        first = (
+            await self._instance_post(
+                self.port_a,
+                "/work/batch",
+                json={"batch_id": bid, "count": 4, "latency_ms": 10},
+            )
+        ).json()
+        self.assertTrue(first["accepted"])
+        await asyncio.sleep(0.2)
+        count_after_first = await self._get_metric_count(self.port_a)
+
+        second = (
+            await self._instance_post(
+                self.port_a,
+                "/work/batch",
+                json={"batch_id": bid, "count": 4, "latency_ms": 10},
+            )
+        ).json()
+        self.assertFalse(second["accepted"])  # 命中幂等
+        self.assertEqual(second["status"], "completed")
+        self.assertEqual(second["completed"], 4)  # 仍是首批的 4 条
+        await asyncio.sleep(0.2)
+        # Histogram 没有新增样本：重复提交没有执行第二遍
+        self.assertEqual(
+            await self._get_metric_count(self.port_a), count_after_first
+        )
+
+        # 经核验页用显式 batch_id 重发同样命中幂等，且只产生一次 HTTP 调用
+        r = await self._post(
+            "/api/sample-request",
+            instance_id="instance-a",
+            count=4,
+            latency_ms=10,
+            batch_id=bid,
+        )
+        self.assertEqual(r["batches"][0]["http_calls"], 1)
+        self.assertEqual(
+            await self._get_metric_count(self.port_a), count_after_first
+        )
+
+    async def test_lost_response_then_requery_completes(self):
+        # 模拟接单后应答丢失：提交超时，但批次照常执行，补查可得完成数
+        bid = "lost-reply-batch-001"
+        with self.assertRaises(httpx.ReadTimeout):
+            await self._instance_post(
+                self.port_a,
+                "/work/batch",
+                json={
+                    "batch_id": bid,
+                    "count": 5,
+                    "latency_ms": 10,
+                    "simulate_lost": True,
+                },
+                timeout=0.8,
+            )
+        # 实例已接单：补查原批次
+        got = (
+            await self._instance_get(
+                self.port_a, f"/work/batch/{bid}", params={"wait": 5}
+            )
+        ).json()
+        self.assertEqual(got["status"], "completed")
+        self.assertEqual(got["completed"], 5)
+
+        # 经核验页走完整链路：提交超时 -> 自动长轮询补查 -> completed
+        r = await self._post(
+            "/api/sample-request",
+            instance_id="instance-b",
+            count=3,
+            latency_ms=5,
+            simulate_lost=True,
+        )
+        b = r["batches"][0]
+        self.assertEqual(b["status"], "completed")
+        self.assertEqual(b["completed"], 3)
+        self.assertGreaterEqual(b["http_calls"], 2)  # 提交 1 次 + 至少补查 1 次
+        # 补查接口同样可查
+        q = await self._post(
+            "/api/batch-status",
+            instance_id="instance-b",
+            batch_id=b["batch_id"],
+            wait_seconds=2,
+        )
+        self.assertEqual(q["results"][0]["status"], "completed")
+        self.assertEqual(q["results"][0]["completed"], 3)
+        self.assertEqual(q["total_http_calls"], 1)
+
+    async def test_batch_unknown_after_instance_restart(self):
+        # 先建批次并完成，再重启实例：重启后查不到原批次 -> 结果未知
+        bid = "restart-lost-batch-001"
+        resp = await self._instance_post(
+            self.port_b,
+            "/work/batch",
+            json={"batch_id": bid, "count": 2, "latency_ms": 5},
+        )
+        self.assertEqual(resp.status_code, 200)
+        await self._post(
+            "/api/control/restart",
+            instance_id="instance-b",
+            bucket_layout="v2",
+        )
+        # 直连实例：404
+        r404 = await self._instance_get(self.port_b, f"/work/batch/{bid}")
+        self.assertEqual(r404.status_code, 404)
+        # 经核验页补查：归一化为 unknown（结果未知）
+        q = await self._post(
+            "/api/batch-status",
+            instance_id="instance-b",
+            batch_id=bid,
+        )
+        self.assertEqual(q["results"][0]["status"], "unknown")
+        self.assertIn("重启", q["results"][0]["error"])
+
+    async def test_single_work_endpoint_preserved(self):
+        # 保留 /work 单条调用语义
+        before = await self._get_metric_count(self.port_a)
+        r = await self.http_client.post(
+            f"http://127.0.0.1:{self.port_a}/work",
+            params={"delay_ms": 5},
+        )
+        self.assertEqual(r.status_code, 200)
+        payload = r.json()
+        self.assertEqual(payload["instance"], "instance-a")
+        self.assertIn("slept_seconds", payload)
+        self.assertEqual(await self._get_metric_count(self.port_a), before + 1)
 
     async def test_sampler_start_stop(self):
         s = await self._post("/api/sampler/start", interval_seconds=1)

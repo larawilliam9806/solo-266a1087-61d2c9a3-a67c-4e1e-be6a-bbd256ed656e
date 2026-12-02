@@ -54,24 +54,113 @@ $("btn-scrape").onclick = async () => {
   await refreshInstances();
 };
 
-// ---------------- 样例流量 ----------------
+// ---------------- 批量样例流量 ----------------
+function newBatchId() {
+  // 与后端同构的批次号，便于值班员复制补查
+  return "batch-" + Math.random().toString(16).slice(2, 14);
+}
+
+// 按实例累计的实际跨容器 HTTP 调用总数（发单 + 补查）
+const httpCallTotals = {};
+
+function addHttpCalls(batches) {
+  for (const b of batches) {
+    httpCallTotals[b.instance_id] =
+      (httpCallTotals[b.instance_id] || 0) + (b.http_calls || 0);
+  }
+}
+
+function statusBadge(status) {
+  const map = {
+    completed: ['ok', '已完成'],
+    running: ['warn', '执行中'],
+    accepted: ['warn', '已接单'],
+    submitting: ['warn', '应答丢失，补查中'],
+    unknown: ['bad', '结果未知'],
+    error: ['bad', '提交失败'],
+  };
+  const [cls, text] = map[status] || ['', status];
+  return `<span class="pill ${cls}">${text}</span>`;
+}
+
+function renderBatchLine(b) {
+  const totalCalls = httpCallTotals[b.instance_id] || b.http_calls || 0;
+  const durations = Array.isArray(b.durations_seconds)
+    ? b.durations_seconds.length
+    : 0;
+  return `<div class="batch-line">
+    <strong>${b.instance_id}</strong> ${statusBadge(b.status)}
+    <span class="muted">批次 ${b.batch_id} · 完成 ${b.completed ?? "—"}/${b.total ?? "—"}
+    · 失败 ${b.failed ?? 0} · 已记账样本 ${durations}
+    · 本次调用 ${b.http_calls ?? 0} 次 · 累计调用 ${totalCalls} 次</span>
+    ${b.error ? `<div class="muted warn-text">${b.error}</div>` : ""}
+  </div>`;
+}
+
+$("btn-new-batch").onclick = () => {
+  $("traffic-batch-id").value = newBatchId();
+};
+$("traffic-batch-id").value = newBatchId();
+
 $("btn-traffic").onclick = async () => {
   const body = {
     instance_id: $("traffic-target").value || null,
     count: Number($("traffic-count").value),
     latency_ms: $("traffic-delay").value === "" ? null : Number($("traffic-delay").value),
+    batch_id: $("traffic-batch-id").value.trim() || null,
+    simulate_lost: $("traffic-simulate-lost").checked,
   };
-  $("traffic-result").textContent = "发送中…";
+  const lost = body.simulate_lost;
+  $("traffic-result").textContent = lost
+    ? "已提交（模拟应答丢失，等待超时后可凭批次号补查）…"
+    : "批量发单中…";
   try {
     const r = await api("/api/sample-request", {
       method: "POST",
       body: JSON.stringify(body),
     });
-    $("traffic-result").textContent = r.results
-      .map((x) => `${x.instance_id}: 成功 ${x.ok} / 失败 ${x.failed}`)
-      .join("　");
+    addHttpCalls(r.batches);
+    // 把批次号带到补查框，方便应答丢失后直接补查
+    const firstId = r.batches[0]?.batch_id;
+    if (firstId) $("query-batch-id").value = firstId;
+    $("traffic-result").innerHTML =
+      r.batches.map(renderBatchLine).join("") +
+      `<div class="muted">本批发单+补查实际 HTTP 调用总数：<strong>${r.total_http_calls}</strong> 次
+      （${r.batches.length} 台实例，每台 ${body.count} 条）</div>`;
   } catch (e) {
     $("traffic-result").textContent = "失败: " + e.message;
+  }
+};
+
+$("btn-query-batch").onclick = async () => {
+  const batchId = $("query-batch-id").value.trim();
+  if (!batchId) {
+    $("query-result").textContent = "请先填写要补查的批次号";
+    return;
+  }
+  $("query-result").textContent = "补查中…";
+  try {
+    const r = await api("/api/batch-status", {
+      method: "POST",
+      body: JSON.stringify({
+        batch_id: batchId,
+        instance_id: $("query-target").value || null,
+        wait_seconds: 10,
+      }),
+    });
+    addHttpCalls(r.results);
+    $("query-result").innerHTML = r.results
+      .map((b) => {
+        if (b.status === "unknown") {
+          return `<div class="batch-line"><strong>${b.instance_id}</strong>
+            ${statusBadge("unknown")}
+            <span class="muted">批次 ${b.batch_id} · ${b.error || "查无此批次，结果未知"}</span></div>`;
+        }
+        return renderBatchLine(b);
+      })
+      .join("");
+  } catch (e) {
+    $("query-result").textContent = "补查失败: " + e.message;
   }
 };
 

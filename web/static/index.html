@@ -25,7 +25,7 @@
   </section>
 
   <section class="card">
-    <h2>② 样例流量</h2>
+    <h2>② 样例流量（批量发单）</h2>
     <div class="row">
       <label>目标
         <select id="traffic-target">
@@ -34,11 +34,30 @@
           <option value="instance-b">instance-b</option>
         </select>
       </label>
-      <label>请求数 <input id="traffic-count" type="number" value="20" min="1" max="200" /></label>
+      <label>每实例条数 <input id="traffic-count" type="number" value="20" min="1" max="200" /></label>
       <label>固定延迟(ms，留空=随机) <input id="traffic-delay" type="number" placeholder="随机" min="0" step="10" /></label>
-      <button id="btn-traffic" class="primary">发送样例请求</button>
+      <label>批次号(留空自动生成)
+        <span class="batch-id-row">
+          <input id="traffic-batch-id" type="text" placeholder="自动生成" />
+          <button id="btn-new-batch" type="button" title="重新生成批次号">↻</button>
+        </span>
+      </label>
+      <label class="check-label"><input id="traffic-simulate-lost" type="checkbox" /> 模拟接单后应答丢失</label>
+      <button id="btn-traffic" class="primary">批量发单</button>
     </div>
     <div id="traffic-result" class="muted"></div>
+    <div class="row fault-row">
+      <label>补查批次号 <input id="query-batch-id" type="text" placeholder="粘贴批次号" /></label>
+      <label>补查目标
+        <select id="query-target">
+          <option value="">全部已发单实例</option>
+          <option value="instance-a">instance-a</option>
+          <option value="instance-b">instance-b</option>
+        </select>
+      </label>
+      <button id="btn-query-batch">补查批次进度</button>
+      <span id="query-result" class="muted"></span>
+    </div>
   </section>
 
   <section class="card">

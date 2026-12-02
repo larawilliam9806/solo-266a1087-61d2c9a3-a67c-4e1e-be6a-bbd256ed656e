@@ -46,12 +46,14 @@ web/                 核验页（FastAPI）
   evaluation.py      纯函数判定引擎 + 数据模型（无 IO，可单测）
   promparser.py      Prometheus 文本格式 Histogram 解析（标准库）
   scraper.py         并发抓取、重启检测、轮次存储
-  app.py             HTTP 路由、后台定时取样、故障模拟代理
+  app.py             HTTP 路由、后台定时取样、故障模拟代理、批量发单/补查
   static/            原生 HTML/JS/CSS 页面
 sample_instance/     样例 HTTP 实例（FastAPI + prometheus_client）
-  app.py             /work 产生流量；/metrics 暴露 Histogram；
-                     /control/restart 模拟重启+换桶；/control/fault
-                     模拟抓取超时或 500
+  app.py             /work 单条流量；/work/batch 批量接单（幂等、可模拟
+                     应答丢失）；/work/batch/{id} 补查批次进度；
+                     /metrics 暴露 Histogram；/control/restart 模拟重启
+                     +换桶（同时清空批次表）；/control/fault 模拟抓取超时或 500
+  batches.py         进程内批次管理：幂等提交、后台逐条执行、长轮询补查
 tests/               判定引擎/解析器单测 + 三进程端到端自测
 docker-compose.yml   instance-a(v1 桶) + instance-b(v2 桶) + web
 ```
@@ -75,11 +77,37 @@ docker compose up --build
 页面操作顺序：
 
 1. **取样**：设置间隔后「开始取样」，或随时「立即抓取一轮」，可「结束取样」；
-2. **样例流量**：选择全站或单实例、请求数、可选固定延迟（留空按指数分布随机）；
+2. **样例流量（批量发单）**：选择全站或单实例、每实例条数、可选固定延迟
+   （留空按指数分布随机）；批次号可留空自动生成，也可手填以重发同一批次；
+   勾选「模拟接单后应答丢失」可演练丢应答；发单后按实例显示本批实际 HTTP
+   调用总数，并可在下方凭批次号「补查批次进度」；
 3. **故障模拟**：重启实例（可切换 v1/v2 桶布局）、让下一次抓取超时或返回 500；
 4. **放量判定**：选轮次、填延迟门槛(ms)与目标达标比例(%)，点「试算」。
    门槛/目标改动会自动重新试算，不产生新抓取；
 5. **轮次列表**：每轮标注「采齐 / 证据不足」及原因。
+
+## 批量发单语义（替代逐条 /work）
+
+旧实现对每条样例请求都跨容器调用一次实例的 `/work`，N 条即 N 次 HTTP 调用。
+现改为**批量接单**：
+
+- `POST /work/batch`（实例侧）：一个批次一次 HTTP 调用完成提交，实例在后台
+  **逐条执行**，每完成一条立刻把实际耗时 `observe` 进 Histogram——批次执行
+  中途抓取 `/metrics` 也能看到已完成的样本；
+- 同一实例进程内，相同 `batch_id` 重复提交命中**幂等**，只返回既有批次、
+  不会执行第二遍；实例重启（`/control/restart`）清空批次表；
+- `GET /work/batch/{batch_id}?wait=`：补查批次完成数与状态，`wait>0` 时长轮询；
+  实例重启后批次不存在返回 404，核验页归一化为 `status=unknown`（结果未知）；
+- `simulate_lost=true` 时实例照常接单执行但挂起提交响应，模拟「接单后应答
+  丢失」，值班员超时后凭批次号补查原批次的完成数与状态；
+- 核验页 `POST /api/sample-request` 沿用网页的目标、条数、延迟选项，内部改为
+  「每实例 1 次提交 + 少量长轮询补查」，响应保留旧字段
+  `results[].instance_id/ok/failed`，并新增 `batches[]`（含 `batch_id`、
+  `status`、`completed`、`durations_seconds`、`http_calls`）与
+  `total_http_calls`；正常跑 20 条时每实例仅 1~2 次调用，全站也远少于 20；
+- `POST /api/batch-status`：核验页补查代理，按实例返回批次状态，重启丢失时
+  显示「结果未知」；
+- 单条 `POST /work` 原样保留，语义与字段不变。
 
 ## 本地无 Docker 时运行
 
@@ -107,7 +135,9 @@ python -m unittest discover -s tests -v
   重启/抓取失败/零流量/换桶保护、换门槛离线复算；
 - `test_promparser.py`：乱序桶、零观测 Histogram、缺桶报错；
 - `test_e2e.py`：拉起两个真实 uvicorn 实例，覆盖正常判定、跨桶
-  inconclusive、换门槛试算不回源、抓取超时、500、重启换桶后恢复。
+  inconclusive、换门槛试算不回源、抓取超时、500、重启换桶后恢复，以及
+  批量发单调用数 < 条数、批次中途进度可见、幂等重提、应答丢失补查、
+  重启后结果未知、单条 /work 保留。
 
 ## 设计取舍与限制
 
