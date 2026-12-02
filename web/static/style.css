@@ -1,0 +1,72 @@
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  font-family: -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  background: #f4f6fa;
+  color: #1f2933;
+}
+header {
+  background: #1f3b57;
+  color: #fff;
+  padding: 20px 28px;
+}
+header h1 { margin: 0 0 6px; font-size: 22px; }
+header .sub { margin: 0; opacity: 0.85; font-size: 13px; }
+main { max-width: 1080px; margin: 20px auto; padding: 0 16px; }
+.card {
+  background: #fff;
+  border: 1px solid #e3e7ee;
+  border-radius: 10px;
+  padding: 16px 20px;
+  margin-bottom: 16px;
+}
+.card h2 { margin: 0 0 12px; font-size: 16px; color: #243b53; }
+.row { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+.row label { font-size: 13px; color: #52606d; display: flex; flex-direction: column; gap: 4px; }
+input, select {
+  padding: 7px 10px;
+  border: 1px solid #cbd2d9;
+  border-radius: 6px;
+  font-size: 14px;
+  min-width: 120px;
+}
+button {
+  padding: 8px 14px;
+  border: 1px solid #243b53;
+  background: #fff;
+  color: #243b53;
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: 13px;
+}
+button:hover { background: #eef2f7; }
+button.primary { background: #2463b8; border-color: #2463b8; color: #fff; }
+button.primary:hover { background: #1b4e93; }
+.pill {
+  display: inline-block;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: #e4e7eb;
+  font-size: 12px;
+  color: #52606d;
+}
+.pill.ok { background: #d6f0dd; color: #14532d; }
+.pill.bad { background: #fadcdc; color: #7f1d1d; }
+.pill.warn { background: #fdecc8; color: #7c4a03; }
+.muted { color: #7b8794; font-size: 13px; }
+.hidden { display: none; }
+.verdict {
+  border-radius: 8px;
+  padding: 14px 16px;
+  margin: 12px 0;
+  font-size: 15px;
+}
+.verdict.ok { background: #d6f0dd; border: 1px solid #69b578; }
+.verdict.bad { background: #fadcdc; border: 1px solid #d58a8a; }
+.verdict.warn { background: #fdecc8; border: 1px solid #d9b36c; }
+table { width: 100%; border-collapse: collapse; font-size: 13px; }
+th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid #edf0f4; }
+th { color: #52606d; font-weight: 600; }
+.detail-table { max-width: 720px; margin: 8px 0; }
+.instance-line { padding: 6px 0; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.fault-row { margin-top: 12px; border-top: 1px dashed #e3e7ee; padding-top: 12px; }

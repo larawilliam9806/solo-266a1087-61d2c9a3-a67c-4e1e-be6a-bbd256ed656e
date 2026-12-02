@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>滚动发布放量核验</title>
+<link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+<header>
+  <h1>滚动发布放量核验</h1>
+  <p class="sub">基于两次 Prometheus 抓取间的新增累计桶，计算全站延迟达标比例的上下界</p>
+</header>
+
+<main>
+  <section class="card">
+    <h2>① 取样</h2>
+    <div class="row">
+      <label>抓取间隔(秒) <input id="interval" type="number" value="5" min="1" max="3600" step="1" /></label>
+      <button id="btn-start" class="primary">开始取样</button>
+      <button id="btn-stop">结束取样</button>
+      <button id="btn-scrape">立即抓取一轮</button>
+      <span id="sampler-state" class="pill">未启动</span>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>② 样例流量</h2>
+    <div class="row">
+      <label>目标
+        <select id="traffic-target">
+          <option value="">全站(A+B)</option>
+          <option value="instance-a">instance-a</option>
+          <option value="instance-b">instance-b</option>
+        </select>
+      </label>
+      <label>请求数 <input id="traffic-count" type="number" value="20" min="1" max="200" /></label>
+      <label>固定延迟(ms，留空=随机) <input id="traffic-delay" type="number" placeholder="随机" min="0" step="10" /></label>
+      <button id="btn-traffic" class="primary">发送样例请求</button>
+    </div>
+    <div id="traffic-result" class="muted"></div>
+  </section>
+
+  <section class="card">
+    <h2>③ 实例与故障模拟</h2>
+    <div id="instances"></div>
+    <div class="row fault-row">
+      <label>实例
+        <select id="fault-instance">
+          <option value="instance-a">instance-a</option>
+          <option value="instance-b">instance-b</option>
+        </select>
+      </label>
+      <button id="btn-restart-v1">模拟重启(桶布局 v1)</button>
+      <button id="btn-restart-v2">模拟重启(桶布局 v2)</button>
+      <button id="btn-fault-timeout">模拟下一次抓取超时</button>
+      <button id="btn-fault-500">模拟下一次抓取 500</button>
+      <button id="btn-refresh-instances">刷新实例状态</button>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>④ 放量判定（可对历史轮次换门槛试算，不回源）</h2>
+    <div class="row">
+      <label>抓取轮次 <select id="eval-round"></select></label>
+      <label>延迟门槛(ms) <input id="eval-threshold" type="number" value="200" min="0" step="10" /></label>
+      <label>目标达标比例(%) <input id="eval-target" type="number" value="95" min="0.1" max="100" step="0.5" /></label>
+      <button id="btn-evaluate" class="primary">试算</button>
+    </div>
+    <div id="verdict" class="verdict hidden"></div>
+    <div id="verdict-detail"></div>
+  </section>
+
+  <section class="card">
+    <h2>⑤ 抓取轮次</h2>
+    <table id="rounds-table">
+      <thead>
+        <tr><th>轮次</th><th>完成时间(UTC)</th><th>状态</th><th>说明</th></tr>
+      </thead>
+      <tbody></tbody>
+    </table>
+  </section>
+</main>
+
+<script src="/static/app.js"></script>
+</body>
+</html>

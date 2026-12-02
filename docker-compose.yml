@@ -1,0 +1,33 @@
+services:
+  # 旧版本实例：v1 分桶布局
+  instance-a:
+    build: ./sample_instance
+    environment:
+      INSTANCE_ID: instance-a
+      BUCKET_LAYOUT: v1
+      METRIC_NAME: http_request_duration_seconds
+    ports:
+      - "8001:8000"
+
+  # 新版本实例：v2 分桶布局（滚动发布，新旧桶定义不同）
+  instance-b:
+    build: ./sample_instance
+    environment:
+      INSTANCE_ID: instance-b
+      BUCKET_LAYOUT: v2
+      METRIC_NAME: http_request_duration_seconds
+    ports:
+      - "8002:8000"
+
+  web:
+    build: ./web
+    depends_on:
+      - instance-a
+      - instance-b
+    environment:
+      INSTANCES: instance-a:http://instance-a:8000,instance-b:http://instance-b:8000
+      METRIC_NAME: http_request_duration_seconds
+      SCRAPE_INTERVAL_SECONDS: "5"
+      SCRAPE_TIMEOUT_SECONDS: "2"
+    ports:
+      - "8080:8080"
